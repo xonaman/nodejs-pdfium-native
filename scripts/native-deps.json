@@ -1,49 +1,49 @@
 {
   "pdfium": {
-    "version": "chromium/8179",
+    "version": "chromium/8206",
     "origin": "https://github.com",
     "baseUrl": "https://github.com/bblanchon/pdfium-binaries/releases/download",
     "checksumSource": "Sigstore SLSA provenance attestation (pdfium-attestation.json) attached to the bblanchon/pdfium-binaries release",
     "targets": {
       "darwin-arm64": {
         "asset": "pdfium-mac-arm64.tgz",
-        "sha256": "44b7c6f55dd33454d0909728bd0adf6c86a8e141b36f07a6b6f50e228e1dfb46"
+        "sha256": "ff8b91a67548f723170700a4b6ca68d4facf40c12996b503f33b7a8b440fbc45"
       },
       "darwin-x64": {
         "asset": "pdfium-mac-x64.tgz",
-        "sha256": "b29bbfe37efcad5b443fa3556c0485ec96fc1992d5b19d84df49d48fbed1d0d2"
+        "sha256": "db2e919b147fb3135ee7a8c4ee6266facf0639c29c15f4b057b13d57a0101122"
       },
       "linux-x64": {
         "asset": "pdfium-linux-x64.tgz",
-        "sha256": "b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b"
+        "sha256": "d9a0530e58ba813240eb699ad47c1c699e4dd6f967941b4a76ca1e9e61f38d89"
       },
       "linux-arm64": {
         "asset": "pdfium-linux-arm64.tgz",
-        "sha256": "18bb6d568257b28d14f6c3b8bfb48caf73d4615b319ca4d43b424c2a03431d9f"
+        "sha256": "f45c3e58b3d1a478533ac19fd8a508e19c6bb847a98de6b320c0e51b14628971"
       },
       "linux-arm": {
         "asset": "pdfium-linux-arm.tgz",
-        "sha256": "e60d2aecd9a3f389f497fd3474c6775e83d308ae79efeeafcb29a4c119dd9e0e"
+        "sha256": "a331222110a37533ffe11e56a07a7856366874213ac70f2dcd2001d1b2b80d02"
       },
       "linux-ppc64": {
         "asset": "pdfium-linux-ppc64.tgz",
-        "sha256": "49b3a23b9b5fcac45f88f75a5426a2ad83b0cdaddea4fb6709a73421bedc3045"
+        "sha256": "2c367203e8e119d5e0516c8087c41564544904c98bb82408fa876212030b1583"
       },
       "linux-musl-x64": {
         "asset": "pdfium-linux-musl-x64.tgz",
-        "sha256": "fa87151e6c565f9bc919cf9fc698961fa6f47023e408551d08e589717ec2bf3c"
+        "sha256": "aa1999f6906661087c09d5c00b4d97ecdf53c7de7415674673e0ef6deb9b6f06"
       },
       "linux-musl-arm64": {
         "asset": "pdfium-linux-musl-arm64.tgz",
-        "sha256": "b6b6706d9f208ece6e1e3af11a724eca99da2217fa21bffeb47c4c378219f69e"
+        "sha256": "26fba0e32550a3e6b176f8945b27b583c05a410e7fc0ed2b9011bcc491f49efb"
       },
       "win32-x64": {
         "asset": "pdfium-win-x64.tgz",
-        "sha256": "836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6"
+        "sha256": "6b24b1d1247e2471ef90042546ec8500bffc3d6948b03c367bc148e87dd45489"
       },
       "win32-arm64": {
         "asset": "pdfium-win-arm64.tgz",
-        "sha256": "9c659bf0cd9bdefcbf7ec0e4b1675c2961e0fdfd4ce097b411efd9742832fe06"
+        "sha256": "3cc5480ae11832940b54d974b7f1030fb42503361ae8d9ffd235673d3c6cf93d"
       }
     }
   }
