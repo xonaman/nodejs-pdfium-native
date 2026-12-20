@@ -76,6 +76,8 @@
     "prepublishOnly": "tsc",
     "download": "node scripts/download-pdfium.mjs",
     "verify:checksums": "node scripts/verify-checksums.mjs",
+    "verify:provenance": "node scripts/verify-pdfium-provenance.mjs",
+    "test:provenance": "node --test scripts/test/*.test.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",

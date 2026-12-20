@@ -1,9 +1,11 @@
 import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { downloadFile, extractTarball, loadManifest } from './lib/integrity.mjs';
+import { loadManifest } from './lib/integrity.mjs';
+import { installPdfium } from './lib/pdfium-install.mjs';
+import { validateManifest } from './lib/pdfium-provenance.mjs';
 
-const { pdfium } = loadManifest();
+const pdfium = validateManifest(loadManifest());
 
 // detect musl libc (Alpine, Void, etc.)
 function isMusl() {
@@ -35,27 +37,4 @@ if (!entry) {
 
 const depsDir = join(import.meta.dirname, '..', 'deps', 'pdfium');
 
-if (existsSync(join(depsDir, 'include', 'fpdfview.h'))) {
-  console.log('PDFium already downloaded, skipping.');
-  process.exit(0);
-}
-
-// version is repo-controlled (native-deps.json); encode it so it can't escape
-// the release path, and downloadFile pins both the origin and the SHA-256.
-const url = `${pdfium.baseUrl}/${encodeURIComponent(pdfium.version)}/${entry.asset}`;
-const tarball = join(import.meta.dirname, '..', entry.asset);
-
-console.log(`Downloading PDFium ${pdfium.version} for ${key}...`);
-console.log(`URL: ${url}`);
-
-await downloadFile(url, tarball, {
-  expectedSha256: entry.sha256,
-  allowedOrigin: pdfium.origin,
-});
-
-console.log('Checksum verified. Extracting...');
-mkdirSync(depsDir, { recursive: true });
-extractTarball(tarball, depsDir);
-rmSync(tarball, { force: true });
-
-console.log(`PDFium installed to ${depsDir}`);
+await installPdfium(depsDir, pdfium, key);
