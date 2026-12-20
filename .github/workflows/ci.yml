@@ -25,18 +25,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
           node-version: 24
 
       - name: Test provenance policy
-        run: node --test scripts/test/pdfium-provenance.test.mjs
+        run: node --test scripts/test/*.test.mjs
 
       - name: Verify all PDFium release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/verify-pdfium-provenance.mjs
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Use the base commit for PRs and the previous main tip for pushes.
+          # Fail closed if history or the trusted manifest is unavailable.
+          if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo 'Missing trusted base commit' >&2
+            exit 1
+          fi
+          baseline=$(git show "$BASE_SHA:scripts/native-deps.json" | jq -er '.pdfium.version')
+          node scripts/verify-pdfium-provenance.mjs --baseline "$baseline"
 
   test:
     needs: pdfium-provenance

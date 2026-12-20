@@ -57,6 +57,41 @@ export function validatePdfium(dep) {
   }
 }
 
+// Independent minimum for local verification. CI and releases additionally
+// supply a baseline from trusted repository history, not the candidate pin.
+export const MIN_PDFIUM_VERSION = 'chromium/8206';
+
+export function validateManifest(manifest) {
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    Array.isArray(manifest) ||
+    Object.keys(manifest).length !== 1 ||
+    !Object.hasOwn(manifest, 'pdfium')
+  ) {
+    throw new Error('An explicit provenance policy is required for each native dependency');
+  }
+  validatePdfium(manifest.pdfium);
+  return manifest.pdfium;
+}
+
+export function assertMinimumPdfiumVersion(version, baseline = MIN_PDFIUM_VERSION) {
+  if (
+    typeof version !== 'string' ||
+    typeof baseline !== 'string' ||
+    !TAG.test(version) ||
+    !TAG.test(baseline)
+  ) {
+    throw new Error('Invalid PDFium version or trusted baseline');
+  }
+  const value = BigInt(version.split('/')[1]);
+  if (value < BigInt(baseline.split('/')[1]) || value < BigInt(MIN_PDFIUM_VERSION.split('/')[1])) {
+    throw new Error(
+      `Refusing a PDFium downgrade: ${version} (baseline ${baseline}, minimum ${MIN_PDFIUM_VERSION})`,
+    );
+  }
+}
+
 export function validateRelease(release, tag) {
   if (
     !TAG.test(tag) ||
@@ -156,9 +191,16 @@ export function verifiedSubject(output, asset, digest) {
  */
 export async function verifyPdfium(
   dep,
-  { release, comparePins = true, runGh = gitHubCli, download = downloadFile } = {},
+  {
+    release,
+    baseline = MIN_PDFIUM_VERSION,
+    comparePins = true,
+    runGh = gitHubCli,
+    download = downloadFile,
+  } = {},
 ) {
   validatePdfium(dep);
+  assertMinimumPdfiumVersion(dep.version, baseline);
   requireVerifier(runGh);
   release ??= await fetchPdfiumRelease(dep.version);
   validateRelease(release, dep.version);

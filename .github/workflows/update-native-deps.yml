@@ -27,7 +27,7 @@ jobs:
           node-version: 24
 
       - name: Test provenance policy
-        run: node --test scripts/test/pdfium-provenance.test.mjs
+        run: node --test scripts/test/*.test.mjs
 
       - name: Check upstream releases and re-pin
         run: node scripts/update-native-deps.mjs

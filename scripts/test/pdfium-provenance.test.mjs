@@ -3,7 +3,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import test from 'node:test';
-import { requireVerifier, verifyPdfium } from '../lib/pdfium-provenance.mjs';
+import {
+  assertMinimumPdfiumVersion,
+  requireVerifier,
+  validateManifest,
+  verifyPdfium,
+} from '../lib/pdfium-provenance.mjs';
 
 const oid = 'https://token.actions.githubusercontent.com';
 const identity =
@@ -180,4 +185,31 @@ test('rejects obsolete or nonstable CLI versions before fetching assets', () => 
     assert.throws(() => requireVerifier(() => `gh version ${version}\n`), /2.102.0/);
   }
   assert.doesNotThrow(() => requireVerifier(() => 'gh version 2.102.0\n'));
+});
+
+test('rejects unknown manifest keys before any provenance verification', () => {
+  const f = fixture();
+  assert.equal(validateManifest({ pdfium: f.dep }), f.dep);
+  assert.throws(() => validateManifest({ pdfium: f.dep, other: {} }), /explicit provenance policy/);
+  assert.throws(() => validateManifest({ other: {} }), /explicit provenance policy/);
+});
+
+test('rejects downgrades below the policy minimum or trusted base version before invoking gh', async () => {
+  const a = fixture();
+  a.dep.version = 'chromium/8179';
+  a.release.tag_name = a.dep.version;
+  await assert.rejects(verifyPdfium(a.dep, a), /PDFium downgrade/);
+  assert.deepEqual(a.calls, []);
+  const b = fixture();
+  await assert.rejects(
+    verifyPdfium(b.dep, { ...b, baseline: 'chromium/8218' }),
+    /PDFium downgrade/,
+  );
+  assert.deepEqual(b.calls, []);
+  assert.doesNotThrow(() => assertMinimumPdfiumVersion('chromium/8206', 'chromium/8179'));
+  assert.doesNotThrow(() => assertMinimumPdfiumVersion('chromium/8206', 'chromium/8206'));
+  assert.throws(
+    () => assertMinimumPdfiumVersion('chromium/8206', 'invalid'),
+    /Invalid PDFium version/,
+  );
 });

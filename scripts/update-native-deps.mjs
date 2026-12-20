@@ -8,17 +8,13 @@ import { join } from 'node:path';
 import {
   CHECKSUM_SOURCE,
   fetchPdfiumRelease,
-  validatePdfium,
+  validateManifest,
   verifyPdfium,
 } from './lib/pdfium-provenance.mjs';
 
 const manifestPath = join(import.meta.dirname, 'native-deps.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-if (Object.keys(manifest).length !== 1 || !manifest.pdfium) {
-  throw new Error('An explicit provenance policy is required for each native dependency');
-}
-const dep = manifest.pdfium;
-validatePdfium(dep);
+const dep = validateManifest(manifest);
 const release = await fetchPdfiumRelease();
 const tag = release.tag_name;
 
@@ -29,7 +25,11 @@ if (tag === dep.version) {
     throw new Error(`Refusing a PDFium downgrade: ${dep.version} -> ${tag}`);
   }
   const candidate = { ...dep, version: tag };
-  candidate.targets = await verifyPdfium(candidate, { release, comparePins: false });
+  candidate.targets = await verifyPdfium(candidate, {
+    release,
+    baseline: dep.version,
+    comparePins: false,
+  });
   candidate.checksumSource = CHECKSUM_SOURCE;
 
   // Commit the new pins atomically only after every target has passed.
