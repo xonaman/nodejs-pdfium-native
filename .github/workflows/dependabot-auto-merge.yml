@@ -9,7 +9,11 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -20,11 +24,26 @@ jobs:
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      # majors land in their own group PR for manual review; only the
-      # minor/patch roll-ups merge automatically once required checks pass
-      - name: Enable auto-merge for minor and patch updates
-        if: steps.metadata.outputs.update-type != 'version-update:semver-major'
-        run: gh pr merge --auto --squash "$PR_URL"
+      # Fail closed: the aggregate update type can hide an unknown type in a group.
+      # Require every dependency to be a known patch or stable-major minor update,
+      # with no reported maintainer change. Pre-1.0 minors are reviewed manually.
+      - name: Enable auto-merge for verified minor and patch updates
+        if: >-
+          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        run: |
+          if ! jq -e 'type == "array" and length > 0 and all(.[];
+            .maintainerChanges == false and
+            (.updateType == "version-update:semver-patch" or
+             (.updateType == "version-update:semver-minor" and
+              (.prevVersion | type == "string" and test("^v?[1-9][0-9]*[.]"))))
+          )' <<< "$UPDATED_DEPENDENCIES" >/dev/null; then
+            echo "Manual review required: missing or unrecognized metadata, pre-1.0 minor, major, or maintainer change."
+            exit 0
+          fi
+          gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          UPDATED_DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
