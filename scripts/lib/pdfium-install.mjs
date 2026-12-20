@@ -1,11 +1,11 @@
 /** Check and refresh the locally extracted PDFium dependency. */
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -13,13 +13,36 @@ import { downloadFile, extractTarball } from './integrity.mjs';
 
 const PIN_FILE = '.pdfium-pin.json';
 
+// The PDFium C headers used by src/ (including their PDFium header dependencies).
+// The installer regression tests check this contract against the native sources.
+const REQUIRED_HEADERS = [
+  'fpdf_annot.h',
+  'fpdf_attachment.h',
+  'fpdf_catalog.h',
+  'fpdf_doc.h',
+  'fpdf_edit.h',
+  'fpdf_flatten.h',
+  'fpdf_formfill.h',
+  'fpdf_javascript.h',
+  'fpdf_ppo.h',
+  'fpdf_save.h',
+  'fpdf_signature.h',
+  'fpdf_structtree.h',
+  'fpdf_text.h',
+  'fpdf_transformpage.h',
+  'fpdfview.h',
+];
+
 function completeInstall(dir, key) {
-  const required = ['include/fpdfview.h'];
+  const required = REQUIRED_HEADERS.map((header) => join('include', header));
   if (key.startsWith('win32-')) required.push('bin/pdfium.dll', 'lib/pdfium.dll.lib');
   else if (key.startsWith('darwin-')) required.push('lib/libpdfium.dylib');
   else if (key.startsWith('linux-')) required.push('lib/libpdfium.so');
   else return false;
-  return required.every((file) => existsSync(join(dir, file)));
+  return required.every((file) => {
+    const stat = statSync(join(dir, file), { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size > 0;
+  });
 }
 
 export function hasMatchingPdfium(dir, pin) {
