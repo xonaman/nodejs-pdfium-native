@@ -30,10 +30,37 @@ jobs:
         run: node --test scripts/test/pdfium-provenance.test.mjs
 
       - name: Check upstream releases and re-pin
-        id: update
         run: node scripts/update-native-deps.mjs
         env:
           GH_TOKEN: ${{ github.token }}
+
+      # Let the runner's shell write step outputs. The updater does not use a
+      # path supplied through the environment for filesystem operations.
+      - name: Describe verified dependency changes
+        id: update
+        shell: bash
+        run: |
+          changed_files=$(git diff --name-only -- scripts/native-deps.json)
+          if [[ -z "$changed_files" ]]; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          else
+            from=$(git show HEAD:scripts/native-deps.json | jq -er '.pdfium.version')
+            to=$(jq -er '.pdfium.version' scripts/native-deps.json)
+            if [[ ! "$from" =~ ^chromium/[0-9]+$ || ! "$to" =~ ^chromium/[0-9]+$ ]]; then
+              echo 'Invalid PDFium version in generated PR summary' >&2
+              exit 1
+            fi
+            {
+              echo 'changed=true'
+              echo 'body<<PR_BODY_EOF'
+              echo 'Automated native dependency update.'
+              echo
+              printf -- '- **pdfium**: `%s` → `%s`\n' "$from" "$to"
+              echo
+              echo 'All PDFium assets passed immutable release and Sigstore SLSA provenance verification.'
+              echo 'PR_BODY_EOF'
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Open pull request
         if: steps.update.outputs.changed == 'true'

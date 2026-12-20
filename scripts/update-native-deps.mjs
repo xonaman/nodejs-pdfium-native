@@ -3,7 +3,7 @@
  * SLSA build provenance. New native dependencies require their own trust policy;
  * do not fall back to trust-on-first-download for unknown dependencies.
  */
-import { appendFileSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CHECKSUM_SOURCE,
@@ -42,17 +42,4 @@ if (tag === dep.version) {
   }
   const summary = `- **pdfium**: \`${dep.version}\` → \`${tag}\``;
   console.log(summary);
-  if (process.env.GITHUB_OUTPUT) {
-    const body = [
-      'Automated native dependency update.',
-      '',
-      summary,
-      '',
-      'All PDFium assets passed immutable release and Sigstore SLSA provenance verification.',
-    ].join('\n');
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `changed=true\nbody<<PR_BODY_EOF\n${body}\nPR_BODY_EOF\n`,
-    );
-  }
 }
