@@ -46,7 +46,9 @@ function checkArchitecture(file) {
 const releaseDir = 'build/Release';
 const files = [
   'pdfium.node',
-  ...readdirSync(join(root, releaseDir)).filter((file) => file.endsWith('.dylib')).sort(),
+  ...readdirSync(join(root, releaseDir))
+    .filter((file) => file.endsWith('.dylib'))
+    .sort(),
 ];
 assert.ok(files.includes('libpdfium.dylib'), 'bundled PDFium library missing');
 
@@ -68,7 +70,11 @@ function checkBundle(dir) {
       );
     }
     if (file === 'libpdfium.dylib') {
-      assert.equal(dependencies[0], '@loader_path/libpdfium.dylib', 'unexpected PDFium install name');
+      assert.equal(
+        dependencies[0],
+        '@loader_path/libpdfium.dylib',
+        'unexpected PDFium install name',
+      );
     }
     for (const dependency of dependencies) {
       if (dependency.startsWith('/usr/lib/') || dependency.startsWith('/System/Library/')) continue;
