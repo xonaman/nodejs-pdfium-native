@@ -1,8 +1,10 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request:
+  # Use only base-branch code and action pins. Never check out or run PR code here.
+  pull_request_target:
     branches: [main]
+    types: [opened, reopened, synchronize, edited, converted_to_draft, ready_for_review]
 
 permissions:
   contents: read
@@ -10,40 +12,165 @@ permissions:
 jobs:
   auto-merge:
     if: >-
-      github.actor == 'dependabot[bot]' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      !github.event.pull_request.draft
+      github.event.pull_request.head.repo.full_name == github.repository
+    concurrency:
+      group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 22
     permissions:
       contents: write
       pull-requests: write
     steps:
+      # A writer push can retain auto-merge from an earlier head. Revoke it
+      # before any eligibility checks, even for drafts or a non-bot push.
+      - name: Reset auto-merge and verify the current head
+        id: reset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          jq -e 'type == "object" and has("auto_merge")' <<< "$pr" >/dev/null
+          if jq -e '.auto_merge != null' <<< "$pr" >/dev/null; then
+            gh pr merge --disable-auto "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+          fi
+          # fetch-metadata reads only the first commit.
+          if jq -e --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .state == "open" and .head.sha == $sha and .draft == false and .commits == 1 and
+            .base.ref == "main" and .user.login == "dependabot[bot]" and .head.repo.full_name == $repo
+          ' <<< "$pr" >/dev/null; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Fetch Dependabot metadata
+        if: >-
+          steps.reset.outputs.current == 'true' &&
+          github.actor == 'dependabot[bot]' &&
+          github.event.pull_request.commits == 1 &&
+          !github.event.pull_request.draft
         id: metadata
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
       # Fail closed: the aggregate update type can hide an unknown type in a group.
       # Require every dependency to be a known patch or stable-major minor update,
       # with no reported maintainer change. Pre-1.0 minors are reviewed manually.
-      - name: Enable auto-merge for verified minor and patch updates
+      - name: Verify each version against the signed event commit
+        id: policy
         if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          steps.metadata.outcome == 'success' &&
+          (steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
+           steps.metadata.outputs.update-type == 'version-update:semver-minor')
+        shell: bash
         run: |
-          if ! jq -e 'type == "array" and length > 0 and all(.[];
-            .maintainerChanges == false and
-            (.updateType == "version-update:semver-patch" or
-             (.updateType == "version-update:semver-minor" and
-              (.prevVersion | type == "string" and test("^v?[1-9][0-9]*[.]"))))
-          )' <<< "$UPDATED_DEPENDENCIES" >/dev/null; then
-            echo "Manual review required: missing or unrecognized metadata, pre-1.0 minor, major, or maintainer change."
-            exit 0
-          fi
-          gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" > head.json
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          import sys
+
+          def require(condition):
+              if not condition:
+                  sys.exit("Unverified Dependabot update; manual review required")
+
+          with open("head.json") as source:
+              head = json.load(source)
+          require(head["sha"] == os.environ["HEAD_SHA"])
+          require(head["author"]["login"] == "dependabot[bot]")
+          require(head["commit"]["verification"]["verified"] is True)
+          require(head["commit"]["verification"]["reason"] == "valid")
+          require(head["committer"]["login"] == "web-flow")
+
+          # Bind every fetch-metadata result to the signed message at the event SHA.
+          # Accept only the standard grouped and single-dependency message formats.
+          message = head["commit"]["message"]
+          blocks = re.findall(r"^---\nupdated-dependencies:\n(.*?)^\.\.\.$", message, re.M | re.S)
+          require(len(blocks) == 1)
+          names = re.findall(r"^- dependency-name: (\S+)$", blocks[0], re.M)
+          names = [name[1:-1] if name[0] in ('"', "'") and name[-1] == name[0] else name for name in names]
+          updates = re.findall(r"^Updates `(\S+)` from (\S+) to (\S+)$", message, re.M)
+          if not updates and len(names) == 1:
+              pairs = re.findall(r"^Bumps .+ from (\S+) to (\S+)\.$", message, re.M)
+              updates = [(names[0], old, new) for old, new in pairs]
+
+          deps = json.loads(os.environ["UPDATED_DEPENDENCIES"])
+          require(isinstance(deps, list) and len(deps) == len(names) == len(updates) > 0)
+          require(blocks[0].count("- dependency-name:") == len(names))
+          require(len(set(names)) == len(names))
+          signed_entries = re.split(r"(?m)^- dependency-name: ", blocks[0])[1:]
+          require(len(signed_entries) == len(names))
+          release = re.compile(r"v?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)")
+          for name, (package, old, new), dep, signed in zip(names, updates, deps, signed_entries):
+              require(name == package == dep["dependencyName"])
+              require(dep["maintainerChanges"] is False)
+              require(old == dep["prevVersion"] and new == dep["newVersion"])
+              require(re.findall(r"^  dependency-version: (\S+)$", signed, re.M) == [new])
+              require(re.findall(r"^  update-type: (\S+)$", signed, re.M) == [dep["updateType"]])
+              require(release.fullmatch(old) and release.fullmatch(new))
+              before = tuple(map(int, old.lstrip("v").split(".")))
+              after = tuple(map(int, new.lstrip("v").split(".")))
+              require(before < after and before[0] == after[0])
+              if before[1] == after[1]:
+                  require(dep["updateType"] == "version-update:semver-patch")
+              else:
+                  require(before[0] > 0 and dep["updateType"] == "version-update:semver-minor")
+          PYTHON
+          echo "verified=true" >> "$GITHUB_OUTPUT"
         env:
           UPDATED_DEPENDENCIES: ${{ steps.metadata.outputs.updated-dependencies-json }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge only the verified head
+        if: steps.policy.outputs.verified == 'true'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          # pull_request_target runs against the trusted base, so the gate does
+          # not contribute a pending check to the head it is waiting on.
+          for attempt in {1..36}; do
+            pr=$(gh api graphql -F owner="$GITHUB_REPOSITORY_OWNER" -F name="${GITHUB_REPOSITORY#*/}" \
+              -F number="$PR_NUMBER" --jq '.data.repository.pullRequest' -f query='
+              query($owner:String!, $name:String!, $number:Int!) {
+                repository(owner:$owner, name:$name) {
+                  pullRequest(number:$number) {
+                    state isDraft lastEditedAt body baseRefName headRefOid mergeStateStatus mergeable
+                    author { login }
+                    headRepository { nameWithOwner }
+                    commits(last:1) {
+                      totalCount
+                      nodes { commit { oid signature { isValid wasSignedByGitHub signer { login } } } }
+                    }
+                  }
+                }
+              }')
+            if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" --arg sha "$HEAD_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .author.login == "dependabot[bot]" and .headRepository.nameWithOwner == $repo and
+              .state == "OPEN" and .baseRefName == "main" and .headRefOid == $sha and
+              .isDraft == false and has("lastEditedAt") and .lastEditedAt == null and
+              .body == $event[0].pull_request.body and
+              (.body | type == "string" and length > 0 and (test("Maintainer changes"; "i") | not)) and
+              .commits.totalCount == 1 and
+              (.commits.nodes[0].commit | .oid == $sha and .signature.isValid == true and
+                .signature.wasSignedByGitHub == true and .signature.signer.login == "web-flow")
+            ' <<< "$pr" >/dev/null; then
+              echo "PR changed or provenance unverified; manual review required."
+              exit 0
+            fi
+            if jq -e '.mergeable == "MERGEABLE" and .mergeStateStatus == "CLEAN"' <<< "$pr" >/dev/null; then
+              # GitHub atomically compares the head SHA only. Base and body are
+              # checked immediately above and cannot be supplied as preconditions.
+              gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
+                -f merge_method=squash -f sha="$HEAD_SHA" | jq -e '.merged == true'
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "PR did not become clean within 18 minutes; leaving it open."
