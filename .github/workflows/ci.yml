@@ -83,3 +83,45 @@ jobs:
           node scripts/bundle-lib.mjs
 
       - run: npm test
+
+      - name: Verify the ARM64 archive without publishing
+        if: runner.os == 'macOS' && matrix.node-version == 24
+        run: |
+          version=$(node -p "require('./package.json').version")
+          archive="pdfium-v${version}-darwin-arm64.tar.gz"
+          tar czf "$archive" build/Release/pdfium.node build/Release/*.dylib
+          node test/verify-macos-prebuild.mjs "$archive" arm64
+
+  macos-intel-prebuild:
+    needs: pdfium-provenance
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check native Intel host
+        run: node -e "if (process.platform !== 'darwin' || process.arch !== 'x64') process.exit(1)"
+
+      - run: npm ci --ignore-scripts
+
+      - name: Download PDFium and build native addon
+        run: |
+          node scripts/download-pdfium.mjs
+          npx node-gyp rebuild --arch=x64
+          node scripts/bundle-lib.mjs
+
+      - run: npm test
+
+      - name: Verify the Intel archive without publishing
+        run: |
+          version=$(node -p "require('./package.json').version")
+          archive="pdfium-v${version}-darwin-x64.tar.gz"
+          tar czf "$archive" build/Release/pdfium.node build/Release/*.dylib
+          node test/verify-macos-prebuild.mjs "$archive" x64
