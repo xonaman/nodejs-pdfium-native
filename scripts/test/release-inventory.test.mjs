@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   assetName,
   collectInventory,
+  fetchPublicAsset,
   targets,
   validateRelease,
   validateTag,
@@ -129,5 +130,90 @@ test('unavailable public download URL prevents publication', async () => {
   await assert.rejects(
     verifyDownloads(tag, pins, async () => new Response(null, { status: 404 })),
     /Public prebuild verification failed/,
+  );
+});
+
+test('rejects tag and platform traversal in asset names', async (t) => {
+  for (const bad of ['v1.2.3/../../outside', 'https://example.test', 'v1.2.3%2f..']) {
+    assert.throws(() => assetName(bad, targets[0]), /Invalid release asset name/);
+  }
+  assert.throws(() => assetName(tag, '../outside'), /Invalid release asset name/);
+  const { source, output } = fixture(t);
+  await assert.rejects(collectInventory('../outside', source, output), /Invalid release tag/);
+});
+
+test('rejects symlinks to artifact root, directory, archive and existing output', async (t) => {
+  const { source, output } = fixture(t);
+  const displaced = source + '-real';
+  renameSync(source, displaced);
+  symlinkSync(displaced, source, 'dir');
+  await assert.rejects(collectInventory(tag, source, output), /Not an artifact directory/);
+  rmSync(source);
+  renameSync(displaced, source);
+  const dir = join(source, 'prebuild-' + targets[0]);
+  const displacedDir = source + '-outside';
+  renameSync(dir, displacedDir);
+  symlinkSync(displacedDir, dir, 'dir');
+  await assert.rejects(collectInventory(tag, source, output), /Not an artifact directory/);
+  rmSync(dir);
+  renameSync(displacedDir, dir);
+  const file = join(dir, assetName(tag, targets[0]));
+  const displacedFile = source + '-file';
+  renameSync(file, displacedFile);
+  symlinkSync(displacedFile, file, 'file');
+  await assert.rejects(collectInventory(tag, source, output), /Invalid artifact/);
+  rmSync(file);
+  renameSync(displacedFile, file);
+  symlinkSync(source, output, 'dir');
+  await assert.rejects(collectInventory(tag, source, output), /EEXIST/);
+});
+
+const publicURL =
+  'https://github.com/xonaman/nodejs-pdfium-native/releases/download/v1.2.3/pdfium-v1.2.3-darwin-arm64.tar.gz';
+
+test('downloads only from GitHub and its permitted HTTPS release CDN', async () => {
+  const urls = [];
+  const signed = 'https://release-assets.githubusercontent.com/path?token=a%2Bb';
+  const response = await fetchPublicAsset(publicURL, async (url, options) => {
+    urls.push(url);
+    assert.equal(options.redirect, 'manual');
+    return urls.length === 1 ? Response.redirect(signed) : new Response('asset');
+  });
+  assert.equal(await response.text(), 'asset');
+  assert.deepEqual(urls, [publicURL, signed]);
+});
+
+test('rejects unexpected redirect origins and does not follow a second redirect', async () => {
+  const malicious = [
+    'http://release-assets.githubusercontent.com/path',
+    'https://release-assets.githubusercontent.com.evil.test/path',
+    'https://release-assets.githubusercontent.com:8443/path',
+    'https://user@release-assets.githubusercontent.com/path',
+    'http://127.0.0.1/path',
+  ];
+  for (const url of malicious) {
+    let count = 0;
+    await assert.rejects(
+      fetchPublicAsset(publicURL, async () => {
+        count++;
+        return new Response(null, { status: 302, headers: { location: url } });
+      }),
+      /Unexpected GitHub download redirect/,
+    );
+    assert.equal(count, 1);
+  }
+  let count = 0;
+  const response = await fetchPublicAsset(publicURL, async (_url, options) => {
+    assert.equal(options.redirect, 'manual');
+    count++;
+    return Response.redirect(
+      count === 1 ? 'https://objects.githubusercontent.com/asset' : 'http://127.0.0.1/',
+    );
+  });
+  assert.equal(response.status, 302);
+  assert.equal(count, 2);
+  await assert.rejects(
+    fetchPublicAsset('https://evil.test/path', async () => assert.fail('No fetch allowed')),
+    /Unexpected public download URL/,
   );
 });
