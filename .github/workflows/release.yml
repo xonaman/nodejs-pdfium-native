@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   pdfium-provenance:
     name: PDFium provenance
@@ -25,6 +29,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
         with:
           node-version: 24
+
+      - name: Validate release tag and package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/validate-release-inventory.mjs preflight "$TAG"
 
       - name: Test provenance policy
         run: node --test scripts/test/*.test.mjs
@@ -242,7 +251,7 @@ jobs:
   release:
     needs: [prebuild, prebuild-linux-cross]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     environment: npm
     permissions:
       contents: write
@@ -264,20 +273,48 @@ jobs:
         with:
           pattern: prebuild-*
           path: artifacts
-          merge-multiple: true
+          merge-multiple: false
 
-      - name: Generate prebuild checksum manifest
-        run: node scripts/gen-prebuild-manifest.mjs artifacts
-
-      - name: Publish to npm
-        run: npm publish --provenance
+      - name: Validate complete prebuild inventory and generate checksum manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/validate-release-inventory.mjs prepare "$TAG"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: artifacts/*.tar.gz
+          subject-path: artifacts-ready/*.tar.gz
 
-      - name: Create GitHub release
+      - name: Create and validate GitHub draft release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ github.ref_name }}" artifacts/*.tar.gz --generate-notes
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Never replace assets or continue an existing release automatically.
+          # Recover an incomplete draft only after inspecting its assets. If an
+          # immutable published release exists, keep it intact and reconcile npm
+          # against its original verified pins (or release a new version).
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" | jq -r --arg tag "$TAG" '.[] | select(.tag_name == $tag) | .id')
+          if [ -n "$existing" ]; then
+            echo "Release already exists for $TAG; manual recovery required" >&2
+            exit 1
+          fi
+          gh release create "$TAG" artifacts-ready/*.tar.gz --verify-tag --draft --generate-notes
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" | jq -s -e --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | if length == 1 then .[0] else error("Expected one release") end' > release-metadata.json
+          node scripts/validate-release-inventory.mjs draft "$TAG"
+
+      - name: Publish GitHub release and verify public downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release-metadata.json
+          node scripts/validate-release-inventory.mjs verify "$TAG"
+
+      # Registries are not atomic. A failure from here on leaves GitHub assets
+      # intact; inspect both registries before any manual recovery.
+      - name: Publish to npm
+        run: npm publish --provenance
